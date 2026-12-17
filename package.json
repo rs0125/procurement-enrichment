@@ -9,6 +9,7 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "enrich": "node --experimental-strip-types scripts/enrich.mjs",
     "queue": "node scripts/queue.mjs",
+    "micromarkets": "node --experimental-strip-types scripts/reconcile-micromarkets.mjs",
     "generate": "prisma generate"
   },
   "keywords": [],

@@ -1,3 +1,5 @@
+import { tagGeocodedWarehouse } from '../micromarkets/repository.mjs';
+
 export function geocodeRepository(prisma,{inTransaction=false,attemptReserved=false}={}) {
   const transaction=(work,options)=>inTransaction?work(prisma):prisma.$transaction(work,options);
   return {
@@ -32,9 +34,12 @@ export function geocodeRepository(prisma,{inTransaction=false,attemptReserved=fa
           VALUES ($1,$2,$3) ON CONFLICT ("warehouseId") DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude
           WHERE "WarehouseData".latitude IS NOT DISTINCT FROM $4 AND "WarehouseData".longitude IS NOT DISTINCT FROM $5`,
           row.id,result.lat,result.lng,row.latitude,row.longitude);
-        if(saved) await tx.geocodeAttempt.upsert({where:{warehouseId:row.id},
-          create:{warehouseId:row.id,attemptCount:1,lastVia:result.via,succeededAt:new Date()},
-          update:{attemptCount:{increment:attemptReserved?0:1},lastVia:result.via,lastError:null,succeededAt:new Date()}});
+        if(saved) {
+          await tagGeocodedWarehouse(tx,row.id,result.lat,result.lng);
+          await tx.geocodeAttempt.upsert({where:{warehouseId:row.id},
+            create:{warehouseId:row.id,attemptCount:1,lastVia:result.via,succeededAt:new Date()},
+            update:{attemptCount:{increment:attemptReserved?0:1},lastVia:result.via,lastError:null,succeededAt:new Date()}});
+        }
         return Boolean(saved);
       },{maxWait:3000,timeout:8000});
     }

@@ -6,7 +6,7 @@ const codes = new Set(['57014','55P03','40P01','40001','53300','53400','08000','
   'ECONNRESET','ECONNREFUSED','ETIMEDOUT','ENOTFOUND','EAI_AGAIN','EPIPE','ENOSPC','ENOMEM',
   'UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','ABORT_ERR',
   'P1001','P1002','P1008','P1017','P2002','P2003','P2010','P2024','P2028','P2034',
-  'invalid_queue_input','queue_setup_required']);
+  'invalid_queue_input','queue_setup_required','invalid_micromarket_geometry']);
 const identifiers = new Set(['jobId','parentJobId','subjectId','messageId']);
 class OperationFailure extends Error {
   constructor(details) {

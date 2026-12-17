@@ -2,7 +2,7 @@ import { sweepImages } from './imageSweeps.mjs';
 import { sweepProximity, proximityCandidates } from './proximitySweep.mjs';
 import { operation,reportDiagnostic } from '../../lib/runtime/diagnostics.mjs';
 
-export function createEnrichmentSweep({ repository, proximity, services, runLog, configured }) {
+export function createEnrichmentSweep({ repository, proximity, services, runLog, configured, micromarkets }) {
   const specs = [
     { name: 'labels', stage: 'label', service: 'image-label', limit: 50, duration: 160000 },
     { name: 'documents', stage: 'document', service: 'document-kind', limit: 50, duration: 60000 },
@@ -19,8 +19,6 @@ export function createEnrichmentSweep({ repository, proximity, services, runLog,
   async function work({ signal,jobId,jobName:parentJobName='sweep_warehouse_enrichment' }) {
     signal.throwIfAborted();
     const context={jobId,jobName:parentJobName};
-    const reconciliation = await operation({...context,operation:'reconcile'},()=>repository.bounded('reconcile'));
-    await operation({...context,operation:'expire_claims'},()=>repository.bounded('expireClaims'));
     const stages = {};
     async function runStage(name, duration, action, jobName) {
       if (signal.aborted) { stages[name] = { status: 'PARTIAL', reason: 'interrupted' }; return; }
@@ -45,6 +43,12 @@ export function createEnrichmentSweep({ repository, proximity, services, runLog,
           diagnostic:reportDiagnostic(error,{jobName,jobId:log.id,parentJobId:jobId,operation:'record_completion'}) }; }
       }
     }
+    // Run and audit tagging before image reconciliation, so an image sweep
+    // failure cannot prevent missing tags or polygon edits from being repaired.
+    if (micromarkets) await runStage('micromarkets', 60000,
+      signal => micromarkets.work({signal}), 'sweep_warehouse_micromarkets');
+    const reconciliation = await operation({...context,operation:'reconcile'},()=>repository.bounded('reconcile'));
+    await operation({...context,operation:'expire_claims'},()=>repository.bounded('expireClaims'));
     // The legacy label lock also covers the independently callable subtype action.
     await runStage('images', 230000, async labelSignal => {
       for (const spec of specs.slice(0, 2)) {

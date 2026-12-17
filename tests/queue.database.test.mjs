@@ -44,6 +44,7 @@ test('PGMQ queue integration (disposable local database only)', {skip: !url}, as
         IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
       END $$;`);
     await pool.query(await readFile(new URL('./fixtures/queueDomain.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('./fixtures/micromarkets.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('./imageUrls.sql', import.meta.url), 'utf8'));
     await script('001_bootstrap.sql');
     await script('002_capture_functions.sql');
