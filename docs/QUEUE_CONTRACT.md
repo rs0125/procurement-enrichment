@@ -114,7 +114,7 @@ Pre-call checks alone cannot fence a late provider response.
 A domain result may be committed before its message is acknowledged. On redelivery,
 recognize that result, ensure its dependents, and archive without another paid
 call. READY is not permission to skip dependent scheduling or projection repair.
-Scene completion wakes subtype and explicitly requested JPEG work; coordinate
+Scene completion queues applicable subtype and pending JPEG work. Coordinate
 publication wakes eligible proximity work.
 
 Dependent sends and parent acknowledgement share one database transaction. If
@@ -191,7 +191,7 @@ perform no enqueue, claim, provider call, upload or run-log write.
 Maintenance endpoints retain their authentication contracts. Their parent run now
 reports reconciliation/dispatch, enqueued counts and backlog, not completion of
 all child work. Keep `CronRunLog` and queue IDs distinct. Website builds remain
-independent, and JPEG remains explicitly requested until separately approved.
+independent. Automatic JPEG work uses the shared worker and its existing limits.
 
 Stop claiming on shutdown, abort/drain active work and its decoder, then attempt
 a guarded reschedule. If cleanup/DB access is uncertain, leave visibility to expire.

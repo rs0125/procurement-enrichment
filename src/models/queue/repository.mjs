@@ -107,11 +107,24 @@ export class QueueRepository {
     }, {signal});
   }
 
-  async finish(input, children = []) {
+  async finish(input, children = [], transactionClient) {
     const owner = receipt(input), validated = followups(children);
-    const {rows: [row]} = await this.pool.query('SELECT enrichment.finish($1::bigint,$2::integer,$3::jsonb) AS owned',
-      [owner.msg_id, owner.read_ct, JSON.stringify(validated)]);
-    return row.owned;
+    // A refresh and a completed label can both discover the same missing JPEG.
+    // Coalesce those jobs with existing deliveries, including delayed retries.
+    // A failed enqueue must roll back the parent acknowledgement as well.
+    const jpeg = validated.filter(child => child.action === 'jpeg');
+    const others = validated.filter(child => child.action !== 'jpeg');
+    const finish = async client => {
+      const {rows: [row]} = await client.query('SELECT enrichment.finish($1::bigint,$2::integer,$3::jsonb) AS owned',
+        [owner.msg_id, owner.read_ct, JSON.stringify(others)]);
+      if (row.owned && jpeg.length) {
+        await client.query('SELECT enrichment.ensure_pending(value) FROM jsonb_array_elements($1::jsonb)',
+          [JSON.stringify(jpeg)]);
+      }
+      return row.owned;
+    };
+    if (transactionClient) return finish(transactionClient);
+    return jpeg.length ? this.transaction(finish) : finish(this.pool);
   }
   async defer(input, seconds) {
     const owner = receipt(input);

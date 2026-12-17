@@ -57,9 +57,10 @@ eventually reflected across all warehouses.
 Source changes now enqueue refreshes immediately. The 15-minute enrichment cron
 reconciles labels, document kinds, website approval and proximity; due actions go
 through the same queue. WebP maintenance runs through the nightly CMS/website
-trigger at 02:00 IST, and geocoding reconciliation at 02:57 IST. JPEG remains an
-explicit action. The
-separate database backup runs at 04:00 IST. See [scheduled work](docs/CRON_MIGRATION.md)
+trigger at 02:00 IST, and geocoding reconciliation at 02:57 IST. The queue
+automatically requests a pending PPT JPEG when the scene label is available.
+Warehouse refreshes also pick up already classified images missing their JPEG.
+The separate database backup runs at 04:00 IST. See [scheduled work](docs/CRON_MIGRATION.md)
 for count/time budgets and the stability gate before queues.
 
 ## Local setup

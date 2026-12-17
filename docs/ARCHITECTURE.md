@@ -138,11 +138,12 @@ an import alone does not authorize a paid recomputation of every warehouse.
    The durable refresh also registers missing rows and plans work in pages of ten
    images, without resetting completed labels, variants or privacy decisions.
 3. One EC2 queue consumer runs independent label/caption, website-assessment and
-   WebP jobs. Document subtype waits for a scene label; proximity waits for valid
-   coordinates. Existing geocoding scope, attempts and cooldowns still apply.
+   WebP jobs. Scene completion queues pending JPEG work and any applicable
+   document subtype work. Refresh also checks previously classified images for
+   pending JPEGs. Proximity waits for valid coordinates.
 4. Crons remain scheduled to reconcile missed work, repair WebP projections and
    perform inventory checks. They enqueue due actions instead of running a second
-   set of providers. JPEG is explicit, not automatically generated for every image.
+   set of providers. JPEG uses the existing worker without a separate cron.
 5. Website/PPT readers consume stored fields using the existing fallback policies.
 
 Both backends use the registry automatically, without image-pipeline read/write

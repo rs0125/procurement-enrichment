@@ -60,8 +60,8 @@ a stage attempt.
 - Existing per-stage database claims and token/lease fencing protect labels,
   document kinds, website decisions and WebPs. Ready stages are not rerun.
 - JPEG writes retain the existing source/classification/result checks and
-  preserve every non-JPEG field. The queue schedules retries for explicitly
-  requested JPEG work; refresh does not automatically request a fleet backfill.
+  preserve every non-JPEG field. Label completion and warehouse refresh queue
+  pending JPEGs for classified images. Explicit requests remain available.
 - Warehouse media and raw image objects are retained. Only the existing
   `photosWebp` compatibility projection is refreshed for affected warehouses.
 - One enrichment action executes per process. Queue admission happens before

@@ -5,7 +5,7 @@ import { QueueActionContext,waitFor } from '../../models/queue/actionContext.mjs
 import { GEOCODE_ELIGIBILITY_SQL } from '../../models/geocode/eligibility.mjs';
 import { request } from '../../lib/queue/contract.mjs';
 import { SERVICE_INPUTS } from '../enrichment/index.mjs';
-import { imageReadiness } from './planner.mjs';
+import { imageReadiness, needsAutomaticJpeg } from './planner.mjs';
 
 function geocodeReadiness(row) {
   if(row.latitude!=null && row.longitude!=null || !row.googleLocation || row.succeededAt) return {state:'done'};
@@ -26,8 +26,17 @@ export function createQueueDispatcher({prisma,services,refresh,pause=delay}) {
     const read=()=>image?images.getActive(id):warehouse(id);
     let source=await read();
     if(!source) return {kind:'done'};
-    const children=row=>action==='image-label' && row.classification==='DOCUMENT' ? [request('document-kind',id,lane)]
-      : action==='geocode' && row.latitude!=null && row.longitude!=null ? [request('proximity',id,lane)] : [];
+    const children = row => {
+      const jobs = [];
+      if (action === 'image-label') {
+        if (row.classification === 'DOCUMENT') jobs.push(request('document-kind', id, lane));
+        if (needsAutomaticJpeg(row)) jobs.push(request('jpeg', id, lane));
+      }
+      if (action === 'geocode' && row.latitude != null && row.longitude != null) {
+        jobs.push(request('proximity', id, lane));
+      }
+      return jobs;
+    };
     const decide=row=>{
       if(image) return imageReadiness(action,row);
       if(action==='proximity') return row.latitude!=null && row.longitude!=null ? {state:'eligible'} : {state:'waiting',reason:'coordinates_required'};

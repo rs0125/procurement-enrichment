@@ -80,6 +80,56 @@ export async function queueActionCases(t,{pool,queue,clear,release,send}) {
         assert.equal((await queue.stats()).archived,0);
       } finally {await pool.query('DROP TRIGGER fixture_slow_register ON labeled_warehouse_images; DROP FUNCTION fixture_slow_register()');}
     });
+    await t.test('refresh waits for the scene, then processes one JPEG even after label redelivery and a second refresh',async()=>{
+      await reset();
+      const f=fixture();
+      const jpegJobs=async()=>(await pool.query("SELECT message FROM pgmq.q_enrichment_jobs WHERE message->>'action'='jpeg'")).rows.map(row=>row.message);
+      assert.equal((await f.run('refresh-warehouse')).state,'completed');
+      assert.deepEqual(await jpegJobs(),[]);
+      assert.equal((await f.run('image-label',100,false)).state,'completed');
+      assert.deepEqual(await jpegJobs(),[request('jpeg',100)]);
+      assert.equal((await f.run('image-label')).state,'completed');
+      assert.equal((await f.run('refresh-warehouse')).state,'completed');
+      assert.deepEqual(await jpegJobs(),[request('jpeg',100)]);
+      assert.equal((await f.run('jpeg',100,false)).state,'completed');
+      assert.equal((await row()).jpegStatus,'READY');
+      assert.equal((await f.run('refresh-warehouse')).state,'completed');
+      assert.deepEqual(await jpegJobs(),[]);
+      assert.equal(f.calls.label,1);
+      assert.equal(f.calls.download,1);
+    });
+    await t.test('classified photos on multiple pages get JPEGs, skipping failed, unsupported and completed variants',async()=>{
+      await reset();
+      const urls=Array.from({length:15},(_,i)=>`https://images.example/p${i}.jpg`);
+      await pool.query('UPDATE "Warehouse" SET media=$1 WHERE id=100',[JSON.stringify({images:urls})]);
+      await pool.query(`INSERT INTO labeled_warehouse_images (id,"warehouseId","imageUrl",classification,"labelStatus","jpegStatus")
+        SELECT 100+i,100,url,'INDOOR','READY',CASE i WHEN 1 THEN 'FAILED' WHEN 2 THEN 'UNSUPPORTED' WHEN 3 THEN 'READY' ELSE 'PENDING' END
+        FROM unnest($1::text[]) WITH ORDINALITY t(url,i)`,[urls]);
+      const f=fixture();
+      await queue.enqueue(request('refresh-warehouse',100,'backfill'));
+      assert.equal((await f.run('refresh-warehouse',100,false)).state,'deferred');
+      await pool.query("UPDATE pgmq.q_enrichment_jobs SET vt=now()-interval '1 second' WHERE message->>'action'='refresh-warehouse'");
+      assert.equal((await f.run('refresh-warehouse',100,false)).state,'completed');
+      const jobs=await pool.query("SELECT message FROM pgmq.q_enrichment_jobs WHERE message->>'action'='jpeg' ORDER BY (message->>'subjectId')::int");
+      assert.deepEqual(jobs.rows.map(row=>row.message),Array.from({length:12},(_,i)=>request('jpeg',104+i,'backfill')));
+    });
+    await t.test('automatic JPEG enqueue failure rolls back label acknowledgement and document follow-up',async()=>{
+      await reset();
+      const delivery=await send('image-label',100);
+      await pool.query(`CREATE FUNCTION fixture_fail_jpeg() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.message->>'action'='jpeg' THEN RAISE EXCEPTION 'fixture JPEG error'; END IF;
+        RETURN NEW; END $$;
+        CREATE TRIGGER fixture_fail_jpeg BEFORE INSERT ON pgmq.q_enrichment_jobs FOR EACH ROW EXECUTE FUNCTION fixture_fail_jpeg()`);
+      try {
+        await assert.rejects(queue.finish(delivery,[request('document-kind',100),request('jpeg',100)]),/fixture JPEG error/);
+        const stats=await queue.stats();
+        assert.equal(stats.archived,0);
+        assert.equal(stats.pending,1);
+      } finally {await pool.query('DROP TRIGGER fixture_fail_jpeg ON pgmq.q_enrichment_jobs; DROP FUNCTION fixture_fail_jpeg()');}
+      await release(delivery.msg_id);
+      assert.equal(await queue.finish(delivery,[request('jpeg',100)]),false);
+      assert.equal((await queue.stats()).pending,1);
+    });
     await t.test('all seven real handlers persist results, preserve originals and skip paid redelivery',async()=>{
       await reset();const f=fixture();
       for(const action of ['image-label','document-kind','website-approval','webp','jpeg','geocode','proximity']) assert.equal((await f.run(action)).state,'completed',action);

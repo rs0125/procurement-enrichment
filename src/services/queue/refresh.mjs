@@ -1,6 +1,6 @@
 import { request } from '../../lib/queue/contract.mjs';
 import { GEOCODE_ELIGIBILITY_SQL } from '../../models/geocode/eligibility.mjs';
-import { imageReadiness } from './planner.mjs';
+import { imageReadiness, needsAutomaticJpeg } from './planner.mjs';
 
 class ReceiptExpired extends Error {}
 function requireOwnership(value) {if(value!==true) throw new ReceiptExpired();}
@@ -27,8 +27,13 @@ export function createWarehouseRefresh({queue}) {
             ON l."imageUrl"=ANY(public.wareongo_image_urls(w.media::jsonb,w.photos))
             WHERE w.id=$1 AND l.id>$2 ORDER BY l.id LIMIT 11`,[input.subjectId,cursor]);
           const children=[];
-          for(const row of rows.slice(0,10)) for(const action of ['image-label','website-approval','webp','document-kind']) {
-            if(['eligible','waiting'].includes(imageReadiness(action,row).state)) children.push(request(action,row.id,input.lane));
+          for(const row of rows.slice(0,10)) {
+            for(const action of ['image-label','website-approval','webp','document-kind']) {
+              if(['eligible','waiting'].includes(imageReadiness(action,row).state)) children.push(request(action,row.id,input.lane));
+            }
+            // A classified image needs no label job, so this still emits at most
+            // four children per image. Unclassified images follow label completion.
+            if (needsAutomaticJpeg(row)) children.push(request('jpeg', row.id, input.lane));
           }
           if(cursor===0) {
             const {rows:[w]}=await client.query(`SELECT d.latitude,d.longitude,(${GEOCODE_ELIGIBILITY_SQL}) AS eligible FROM public."Warehouse" w
@@ -40,7 +45,7 @@ export function createWarehouseRefresh({queue}) {
             requireOwnership((await client.query('SELECT enrichment.advance_page($1,$2,$3,$4::jsonb) AS owned',[...params,rows[9].id,JSON.stringify(children)])).rows[0].owned);
             return 'deferred';
           }
-          requireOwnership((await client.query('SELECT enrichment.finish($1,$2,$3::jsonb) AS owned',[...params,JSON.stringify(children)])).rows[0].owned);
+          requireOwnership(await queue.finish(delivery.receipt, children, client));
           return 'completed';
         }});
       return {kind:'settled',state:result.published?result.value:'stale'};

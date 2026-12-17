@@ -42,8 +42,10 @@ A committed warehouse/media/coordinate change produces an ID-only
 rereads current media, registers missing images, and creates jobs in pages of ten
 images. The cursor and child jobs commit together. Original media stays intact.
 Label/caption, website approval and WebP are independent jobs. Document subtype
-waits for classification; proximity waits for coordinates. JPEG remains an explicit
-request, using the existing 1280px photo / 1920px document policy.
+waits for classification and proximity waits for coordinates. Label completion
+and refresh of classified images automatically queue `PENDING` JPEGs using the
+existing 1280px photo / 1920px document policy. Repeated events coalesce with
+queued JPEGs. The original delivery handles retries up to the attempt limit.
 
 One worker reserves the shared memory/execution slot before claiming one job;
 there is no prefetched image buffer. Existing download, decoder and systemd caps
@@ -156,6 +158,8 @@ npm run queue -- plan --warehouse-id=2748 --include-jpeg
 npm run queue -- enqueue --action=webp --id=123 --lane=backfill --dry-run
 ```
 
+Plans include automatic JPEG work by default. Use `--include-jpeg` to inspect
+explicit JPEG eligibility as well, including retries and label dependencies.
 Doctor/plan are read-only. Dry-run enqueue validates without querying; removing
 that flag writes a job but never starts a consumer. Image actions use registry
 IDs; geocode/proximity use warehouse IDs. Normal action POSTs return HTTP 202 with

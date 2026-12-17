@@ -199,9 +199,8 @@ and consider reducing reconciliation frequency. The small recovery sweeps remain
 Keep the EC2 cron execution implementation available through the initial rollback
 period; do not restore the removed dashboard/Render workers.
 
-Consider automatic JPEG for newly registered images as a separately measured
-extension. Increasing concurrency, adding another host or introducing a broker
-is also a later capacity decision, not part of the first cutover.
+Automatic JPEG processing followed the initial cutover. It uses the same
+single worker. Monitor live queue delays and resource usage as volume grows.
 
 ## Acceptance and fault matrix
 
@@ -275,7 +274,6 @@ execution owner remains the enricher EC2.
   not have it, including JPEG and unknown outcomes; deliveries are not attempts.
 - Choose the actual poll/backfill rate and whether unusually large media arrays
   justify a small planner cursor from observed workload and DB query plans.
-- Decide whether to enable automatic new-image JPEG after the core queue is stable.
 - Source-scoped geocode retries and policy-version reprocessing are separate changes.
 
 The local implementation is described in QUEUE_SETUP.md. Production producers

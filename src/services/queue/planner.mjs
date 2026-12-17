@@ -4,6 +4,12 @@ import jpeg from '../../lib/images/jpegPolicy.cjs';
 const stages = Object.freeze({'image-label':'label','document-kind':'document','website-approval':'website',webp:'webp'});
 const instant = value => value == null ? null : new Date(value).getTime();
 
+// Only start first-time JPEG work. The original delivery owns retries and
+// terminal failures must not be revived by unrelated warehouse edits.
+export function needsAutomaticJpeg(row) {
+  return row.jpegStatus === 'PENDING' && Boolean(row.classification);
+}
+
 export function imageReadiness(action, row, now = Date.now()) {
   if (!row?.id) return {state: 'blocked', reason: 'registration_required'};
   if (action === 'jpeg') {
@@ -54,10 +60,11 @@ export function createQueuePlanner({sources, now = Date.now}) {
       if (hasCoordinates) decisions.push({action: 'proximity', subjectId: warehouseId,
         state: 'eligible', reason: 'coverage_and_cooldown_checked_at_delivery'});
       let unregistered = 0;
-      const actions = ['image-label','website-approval','webp','document-kind', ...(includeJpeg ? ['jpeg'] : [])];
+      const actions = ['image-label','website-approval','webp','document-kind','jpeg'];
       for (const row of source.images) {
         if (!row.id) { unregistered++; continue; }
         for (const action of actions) {
+          if (action === 'jpeg' && !includeJpeg && !needsAutomaticJpeg(row)) continue;
           const decision = imageReadiness(action, row, now());
           decisions.push({action, subjectId: String(row.id), ...decision});
           if (decision.state === 'eligible') add(action, row.id);

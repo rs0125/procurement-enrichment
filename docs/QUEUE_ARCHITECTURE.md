@@ -99,7 +99,7 @@ post-commit and deliberately best-effort; it cannot be the only durable producer
 | Warehouse creation; changes to `media`, legacy `photos`, `googleLocation`, or visibility | `refresh-warehouse` ID message for that warehouse |
 | Warehouse deletion | Refresh/tombstone handling for that ID; cancel warehouse work and let image membership checks consider other owners |
 | `WarehouseData` insert/delete or actual latitude/longitude change | Refresh that warehouse; valid coordinates can make proximity eligible |
-| Scene completion | Ensure document subtype work if appropriate; wake an explicitly requested JPEG job |
+| Scene completion | Ensure applicable document subtype work and a pending JPEG job |
 | Explicit operator JPEG/backfill request | Ensure the requested action through the same durable interface |
 
 The first two source triggers compare relevant values with `IS DISTINCT FROM`.
@@ -136,7 +136,7 @@ flowchart TD
     R --> A[Website privacy and quality assessment]
     R --> B[WebP compression]
     L -->|DOCUMENT only| K[Document subtype]
-    L -->|when explicitly requested| J[JPEG compression]
+    L -->|classified and JPEG pending| J[JPEG compression]
 ```
 
 Independent branches can be ready together; the first consumer executes them
@@ -144,9 +144,11 @@ one at a time. A failed image label does not hold up an unrelated geocode, WebP,
 or website assessment. Subtype waits for a DOCUMENT scene; JPEG waits for a
 completed scene to select 1280 px photo or 1920 px document sizing.
 
-Queue migration initially preserves the current automatic action set. JPEG stays
-operator-requested; automatic JPEG forward-fill for new media is a separate,
-bounded follow-up decision after measuring its extra work. WebP and eligible
+Scene completion and refresh of classified images queue pending JPEGs. The
+JPEG job inherits its parent's lane. Both paths use `ensure_pending` within the
+parent transaction, so duplicate events reuse a queued or delayed JPEG.
+Each image produces at most four refresh jobs because JPEG becomes eligible
+only once the image has a label. WebP and eligible
 geocoding become eligible promptly after source changes instead of waiting for
 their nightly processing sweep. Existing geocoder eligibility/attempt rules
 still apply; a source edit does not authorize fleet-wide backfills.

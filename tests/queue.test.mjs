@@ -166,6 +166,12 @@ test('planner deduplicates shared image IDs, preserves unregistered work and ref
   const plan=await planner.preview('1');
   assert.equal(plan.jobs.length,4);assert.equal(plan.needsRegistration,true);
   assert.equal(plan.jobs.some(j=>j.action==='jpeg'),false);
+  Object.assign(row,{classification:'INDOOR',labelStatus:'READY',jpegStatus:'PENDING'});
+  const classified=await planner.preview('1');
+  assert.deepEqual(classified.jobs.filter(j=>j.action==='jpeg'),[request('jpeg',7)]);
+  row.jpegStatus='FAILED';
+  assert.equal((await planner.preview('1')).jobs.some(j=>j.action==='jpeg'),false);
+  assert.equal((await planner.preview('1',{includeJpeg:true})).jobs.some(j=>j.action==='jpeg'),true);
   source.oversized=true;
   assert.equal((await planner.preview('1')).status,'BLOCKED');
   assert.deepEqual((await planner.preview('1')).jobs,[]);
