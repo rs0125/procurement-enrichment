@@ -38,6 +38,22 @@ on this host runs the database backup. Queue consumption is disabled by default.
 | `webp` | Website variant, 1280 px longest edge / quality 75 |
 | `jpeg` | PPT variant, 1280 px photos / 1920 px documents / quality 82 |
 
+Background geocoding publishes micromarket tags in the same transaction as its
+coordinates, using the dashboard's polygon and alternate-name rules. The
+15-minute enrichment cron also reconciles missing/stale tags, including polygon
+renames and moves, before image reconciliation. Its separate audit job is
+`sweep_warehouse_micromarkets`. Invalid shapes fail the calculation; missing
+coordinates are skipped. Unchanged rows are not rewritten, and a point outside
+all current polygons has its old tags cleared. This uses existing `micro_market`
+and `Warehouse.micromarket` storage; no queue schema migration is required.
+
+For an explicit preview or repair, use `npm run micromarkets -- --dry-run`
+(the default) or `npm run micromarkets -- --apply`. Reconciliation locks warehouse
+and coordinate rows in bounded pages, preserves concurrent location edits, and
+does not call geocoding providers. The scheduled pass resumes a partial scan on
+the next run and restarts at the beginning after finishing so polygon edits are
+eventually reflected across all warehouses.
+
 Source changes now enqueue refreshes immediately. The 15-minute enrichment cron
 reconciles labels, document kinds, website approval and proximity; due actions go
 through the same queue. WebP maintenance runs through the nightly CMS/website

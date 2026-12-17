@@ -90,6 +90,7 @@ export async function queueActionCases(t,{pool,queue,clear,release,send}) {
       for(const action of ['image-label','document-kind','website-approval','webp','jpeg','geocode','proximity']) await f.run(action);
       assert.deepEqual(f.calls,before);
       assert.equal((await pool.query('SELECT "attemptCount" FROM "GeocodeAttempt" WHERE "warehouseId"=100')).rows[0].attemptCount,1);
+      assert.deepEqual((await pool.query('SELECT micromarket FROM "Warehouse" WHERE id=100')).rows[0].micromarket,['Alternate','North']);
     });
     await t.test('removed media and superseded queue ownership refuse label publication',async()=>{
       for(const change of ['media','receipt']) {
@@ -115,6 +116,7 @@ export async function queueActionCases(t,{pool,queue,clear,release,send}) {
         return {lat:12,lng:77,via:'url_@'};
       }});
       await f.run('geocode');assert.equal((await pool.query('SELECT * FROM "WarehouseData"')).rowCount,0);
+      assert.deepEqual((await pool.query('SELECT micromarket FROM "Warehouse" WHERE id=100')).rows[0].micromarket,[]);
     });
     await t.test('JPEG retries have a durable five-attempt limit and cooldown, with no work while waiting',async()=>{
       await reset();await pool.query(`UPDATE labeled_warehouse_images SET classification='INDOOR',"labelStatus"='READY'`);

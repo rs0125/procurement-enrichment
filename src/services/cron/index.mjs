@@ -9,11 +9,14 @@ import { geocodeCandidates } from '../../models/geocode/attemptRepo.mjs';
 import { createGeocodeRecentSweep } from './geocodeRecent.service.mjs';
 import { createWebpSweep } from './webpSweep.mjs';
 import { operation } from '../../lib/runtime/diagnostics.mjs';
+import { MicroMarketRepository } from '../../models/micromarkets/repository.mjs';
+import { createMicroMarketSweep } from './microMarketSweep.mjs';
 
 export function createCronJobs({ prisma, services, settings={mode:"cron",role:"worker"}, queue }) {
   const repository = new CronImageRepository(prisma), runLog = new CronRunRepository(prisma);
   const shutdown = new AbortController();
   const enrichment = createEnrichmentSweep({ repository, runLog, services, proximity: new ProximityRepository(prisma),
+    micromarkets: createMicroMarketSweep({repository:new MicroMarketRepository(prisma)}),
     configured: () => ({ images: Boolean(process.env.OPENAI_API_KEY), websiteImages: Boolean(process.env.OPENAI_API_KEY),
       proximity: Boolean(process.env.MAPBOX_ACCESS_TOKEN) }) });
   if(settings.mode==='queue') {

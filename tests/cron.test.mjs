@@ -123,6 +123,18 @@ test('preview is read-only; scene labels, document kinds and website approvals s
   assert.deepEqual(actions, ['image-label', 'document-kind', 'website-approval']);
 });
 
+test('micromarket repair is independently audited even when image reconciliation fails', async()=>{
+  const runLog=logs(),order=[];
+  const sweep=createEnrichmentSweep({runLog,configured:()=>({}),
+    micromarkets:{work:async()=>{order.push('tags');return {status:'SUCCESS',updated:2};}},
+    repository:{bounded:async()=>{order.push('images');throw Object.assign(new Error('database failure'),{code:'P2010'});}}});
+  await assert.rejects(sweep.work({signal:signal()}));
+  assert.deepEqual(order,['tags','images']);
+  assert.equal(runLog.rows[0].jobName,'sweep_warehouse_micromarkets');
+  assert.equal(runLog.rows[0].status,'SUCCESS');
+  assert.equal(runLog.rows[0].metadata.updated,2);
+});
+
 test('incomplete R2 inventories cannot reset completed WebPs or start compression', async () => {
   const methods = [];
   const sweep = createWebpSweep({ repository: { bounded: async method => { methods.push(method); return {}; } },

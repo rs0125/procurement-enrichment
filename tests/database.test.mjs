@@ -13,6 +13,7 @@ import jpeg from '../src/lib/images/jpegPolicy.cjs';
 import { createEnrichmentServices } from '../src/services/enrichment/index.mjs';
 import { CronRunRepository } from '../src/models/cron/runRepository.mjs';
 import { CronImageRepository } from '../src/models/cron/imageRepository.mjs';
+import { MicroMarketRepository } from '../src/models/micromarkets/repository.mjs';
 
 const url=process.env.ENRICHER_TEST_DATABASE_URL;
 test('database claims and publications preserve shared production contracts',{skip:!url},async t=>{
@@ -42,6 +43,7 @@ test('database claims and publications preserve shared production contracts',{sk
       CREATE TABLE osm_ingest_tile (id serial PRIMARY KEY,category text,status text);
       CREATE TABLE warehouse_proximity (id serial PRIMARY KEY,"warehouseId" int REFERENCES "Warehouse"(id),category text,status text DEFAULT 'OK',"landmarkName" text,"poiSource" text,"poiId" text,"poiLat" double precision,"poiLng" double precision,"roadKm" double precision,"driveMinutes" int,provider text,profile text,candidates int,warnings text[] DEFAULT '{}',attempts int DEFAULT 1,"lastError" text,"computedAt" timestamp DEFAULT now(),"computedFromLat" double precision,"computedFromLng" double precision,"poiWatermark" timestamp,UNIQUE("warehouseId",category));`);
     await pool.query(await readFile(new URL('./imageUrls.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('./fixtures/micromarkets.sql',import.meta.url),'utf8'));
     for(let id=1;id<=5;id++) {
       const image=`${base}/${id}.jpg`;
       await pool.query('INSERT INTO "Warehouse" (id,media,photos,"googleLocation") VALUES ($1,$2,$3,$4)',[id,JSON.stringify({images:[image]}),JSON.stringify([image]),'https://maps.google.com/?q=12,77']);
@@ -106,6 +108,7 @@ test('database claims and publications preserve shared production contracts',{sk
       assert.equal(await repo.publish(row,{lat:12,lng:77,via:'test'}),false);
       assert.equal((await repo.get(2)).latitude,null);
       assert.equal(await repo.publish(await repo.get(2),{lat:13,lng:78,via:'test'}),true);
+      assert.deepEqual((await pool.query('SELECT micromarket FROM "Warehouse" WHERE id=2')).rows[0].micromarket,['Alternate','North']);
     });
     await t.test('geocoding preserves a concurrent explicit coordinate edit',async()=>{
       const repo=geocodeRepository(prisma),row=await repo.get(3);
@@ -147,6 +150,55 @@ test('database claims and publications preserve shared production contracts',{sk
       const ids=(await repo.pending()).map(row=>row.id);
       assert.ok(!ids.includes(210));assert.ok(ids.includes(211));assert.ok(!ids.includes(212));assert.ok(!ids.includes(213));
       assert.equal((await repo.pending(1)).length,1);await assert.rejects(repo.pending(102));
+    });
+    await t.test('a tagging failure rolls back coordinates and geocode success; retry saves both',async()=>{
+      await pool.query(`INSERT INTO "Warehouse"(id,"googleLocation") VALUES(220,'https://maps.example/pin');
+        INSERT INTO micro_market VALUES('broken','Broken','{"type":"Polygon","coordinates":[null]}')`);
+      const repo=geocodeRepository(prisma), source=await repo.get(220);
+      try {
+        await assert.rejects(repo.publish(source,{lat:13,lng:78,via:'url_q='}),{code:'invalid_micromarket_geometry'});
+        assert.equal((await repo.get(220)).latitude,null);
+        assert.equal((await pool.query('SELECT * FROM "GeocodeAttempt" WHERE "warehouseId"=220')).rowCount,0);
+        assert.deepEqual((await pool.query('SELECT micromarket FROM "Warehouse" WHERE id=220')).rows[0].micromarket,[]);
+      } finally {await pool.query("DELETE FROM micro_market WHERE id='broken'");}
+      assert.equal(await repo.publish(source,{lat:13,lng:78,via:'url_q='}),true);
+      assert.deepEqual((await pool.query('SELECT micromarket FROM "Warehouse" WHERE id=220')).rows[0].micromarket,['Alternate','North']);
+    });
+    await t.test('reconciliation previews without writes, repairs missed tags and clears moved polygons',async()=>{
+      await pool.query(`INSERT INTO "Warehouse"(id,micromarket) VALUES(300,'{}'),(301,'{Old}'),(302,'{UnknownPin}');
+        INSERT INTO "WarehouseData"("warehouseId",latitude,longitude) VALUES(300,13,78),(301,50,50),(302,NULL,NULL)`);
+      const repo=new MicroMarketRepository(prisma);
+      const before=(await pool.query('SELECT id,micromarket FROM "Warehouse" ORDER BY id')).rows;
+      const preview=await repo.page({limit:500,dryRun:true});
+      assert.equal(preview.updated,0);
+      assert.deepEqual(preview.changes.find(row=>row.id===300).after,['Alternate','North']);
+      assert.deepEqual(preview.changes.find(row=>row.id===301).after,[]);
+      assert.ok(!preview.changes.some(row=>row.id===302));
+      assert.deepEqual((await pool.query('SELECT id,micromarket FROM "Warehouse" ORDER BY id')).rows,before);
+      const applied=await repo.page({limit:500});
+      assert.equal(applied.updated,preview.changes.length);
+      assert.equal((await repo.page({limit:500})).updated,0);
+      await pool.query("UPDATE micro_market SET name='Renamed' WHERE id='north'");
+      await repo.page({limit:500});
+      assert.deepEqual((await pool.query('SELECT micromarket FROM "Warehouse" WHERE id=300')).rows[0].micromarket,['Renamed']);
+      await pool.query("UPDATE micro_market SET geometry=jsonb_set(geometry,'{coordinates}','[[[1,1],[2,1],[2,2],[1,2],[1,1]]]') WHERE id='north'");
+      await repo.page({limit:500});
+      assert.deepEqual((await pool.query('SELECT micromarket FROM "Warehouse" WHERE id=300')).rows[0].micromarket,[]);
+      await pool.query("DELETE FROM micro_market");
+    });
+    await t.test('reconciliation rereads coordinates after a concurrent coordinate edit',async()=>{
+      await pool.query(`INSERT INTO micro_market VALUES('north','North','{"type":"Polygon","coordinates":[[[77,12],[79,12],[79,14],[77,14],[77,12]]]}');
+        UPDATE "Warehouse" SET micromarket='{North}' WHERE id=300`);
+      const editor=await pool.connect();
+      try {
+        await editor.query('BEGIN');
+        await editor.query('UPDATE "WarehouseData" SET latitude=50,longitude=50 WHERE "warehouseId"=300');
+        const update=new MicroMarketRepository(prisma).page({after:299,limit:1});
+        await new Promise(resolve=>setTimeout(resolve,100));
+        await editor.query('COMMIT');
+        await update;
+        assert.deepEqual((await pool.query('SELECT micromarket FROM "Warehouse" WHERE id=300')).rows[0].micromarket,[]);
+      } finally {await editor.query('ROLLBACK');editor.release();}
     });
     await t.test('proximity preserves current terminal answers and fences coordinate changes',async()=>{
       const repo=new ProximityRepository(prisma),warehouse={id:2,lat:13,lng:78};
